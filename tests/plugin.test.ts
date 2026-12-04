@@ -260,3 +260,69 @@ describe('review claim checks', () => {
 		} finally { plugin.unload(); }
 	});
 });
+
+describe('defensive edge cases', () => {
+	it('normalizes -0 and guards malformed groups and overflowing date deltas', () => {
+		expect(Object.is(validNumber(-0), 0)).toBe(true);
+		expect(compareGroups(null as never)).toEqual([]);
+		expect(compareGroups([null as never, [{ path: 'a', name: 'a', values: null as never, date: null }]])).toEqual([
+			[],
+			[{ path: 'a', name: 'a', cells: [] }],
+		]);
+		const overflow = compareGroups([[
+			{ path: 'a', name: 'a', values: [10], date: -1e308 },
+			{ path: 'b', name: 'b', values: [20], date: 1e308 },
+		]]);
+		expect(overflow[0]![1]!.cells[0]!.difference).toBe(10);
+		expect(overflow[0]![1]!.cells[0]!.perDay).toBeNull();
+	});
+
+	it('strips UTF-8 BOM and CRLF whitespace in readNumber and readDate and rejects blank strings', () => {
+		const blankNum = NumberValue.create__(0);
+		vi.spyOn(blankNum, 'toString').mockReturnValue('  \r\n ');
+		expect(readNumber(blankNum as never)).toBeNull();
+
+		const bomNum = NumberValue.create__(42);
+		vi.spyOn(bomNum, 'toString').mockReturnValue('\uFEFF42.5\r\n');
+		expect(readNumber(bomNum as never)).toBe(42.5);
+
+		const bomDate = DateValue.parseFromString('2026-10-01')!;
+		vi.spyOn(bomDate, 'toString').mockReturnValue('\uFEFF2026-10-01\r\n');
+		expect(readDate(bomDate as never)).toBe(Date.parse('2026-10-01T00:00:00'));
+
+		const blankDate = DateValue.parseFromString('2026-10-01')!;
+		vi.spyOn(blankDate, 'toString').mockReturnValue('   ');
+		expect(readDate(blankDate as never)).toBeNull();
+	});
+
+	it('falls back to forward-slash vault paths on Windows-style paths and ignores empty paths', () => {
+		const x = view([[10]]);
+		const file = { path: 'Folder/Sub/Note.md', basename: 'Note' };
+		x.v.data.groupedData[0]!.entries[0]!.file = { path: 'Folder\\Sub\\Note.md', basename: 'Note' } as never;
+		x.v.onDataUpdated();
+		const lookup = vi.spyOn(x.v.app.vault, 'getFileByPath').mockImplementation((p) => (p === 'Folder/Sub/Note.md' ? (file as never) : null));
+		const openFile = vi.fn().mockResolvedValue(undefined);
+		vi.spyOn(x.v.app.workspace, 'getLeaf').mockReturnValue({ openFile } as never);
+		const link = x.v.containerEl.querySelector('a')!;
+		link.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+		expect(lookup).toHaveBeenCalledWith('Folder\\Sub\\Note.md');
+		expect(lookup).toHaveBeenCalledWith('Folder/Sub/Note.md');
+		expect(openFile).toHaveBeenCalledWith(file);
+
+		lookup.mockClear();
+		link.dataset.brdPath = '   ';
+		link.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+		expect(lookup).not.toHaveBeenCalled();
+	});
+
+	it('clears plugin state and tolerates repeated onunload calls', () => {
+		const x = view([[10]]);
+		x.plugin.proNoticesShown.add('notice-key');
+		x.plugin.pro = manager(false) as never;
+		x.plugin.onunload();
+		expect(x.plugin.views.size).toBe(0);
+		expect(x.plugin.proNoticesShown.size).toBe(0);
+		expect(x.plugin.pro).toBeNull();
+		expect(() => x.plugin.onunload()).not.toThrow();
+	});
+});

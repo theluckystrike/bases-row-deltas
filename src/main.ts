@@ -12,11 +12,12 @@ export default class BasesRowDeltasPlugin extends Plugin {
 	readonly views = new Set<RowDeltasView>();
 	/** Keys of the Pro notices shown in this session (view name and saved Pro options), see RowDeltasView. */
 	readonly proNoticesShown = new Set<string>();
+	private active = false;
 	onload(): void {
 		// First: "What's new" reads its state before the settings load (packages/hello). It does not wait.
 		setupHello(this, WHATS_NEW);
-		let active = true;
-		this.register(() => { active = false; });
+		this.active = true;
+		this.register(() => { this.active = false; });
 		const pro = createGitHubSponsors(this.app, this.manifest.id, SPONSORS, this);
 		pro.init();
 		this.pro = pro;
@@ -30,7 +31,7 @@ export default class BasesRowDeltasPlugin extends Plugin {
 			options: viewOptions,
 		});
 		this.app.workspace.onLayoutReady(() => {
-			if (!active) return;
+			if (!this.active) return;
 			void this.reopenStaleBases();
 			void pro.refresh();
 			this.registerInterval(window.setInterval(() => void pro.refresh(), 6 * 60 * 60 * 1000));
@@ -39,21 +40,30 @@ export default class BasesRowDeltasPlugin extends Plugin {
 	/** Recreate a stale base tab after the plugin is reloaded. */
 	async reopenStaleBases(): Promise<void> {
 		for (const leaf of [...this.app.workspace.getLeavesOfType('bases'), ...this.app.workspace.getLeavesOfType('markdown')]) {
-			const el = leaf.view.containerEl;
+			if (!this.active) return;
+			const el = leaf?.view?.containerEl;
+			if (!el) continue;
 			if (!el.querySelector('.bases-row-deltas, .brd-stale') || [...this.views].some((v) => el.contains(v.containerEl))) continue;
 			const state = leaf.getViewState();
 			if (state.type === 'markdown' && state.state?.mode !== 'preview') continue;
 			await leaf.setViewState({ type: 'empty' });
+			if (!this.active) return;
 			await leaf.setViewState(state);
 		}
 	}
 	onunload(): void {
+		this.active = false;
 		for (const view of [...this.views]) {
 			// Keep an empty marker so the saved view can reload with its leaf.
-			const marker = view.containerEl.createDiv({ cls: 'brd-stale' });
-			view.containerEl.replaceWith(marker);
+			if (view.containerEl.parentElement) {
+				const marker = view.containerEl.createDiv({ cls: 'brd-stale' });
+				view.containerEl.replaceWith(marker);
+			}
 			view.unload();
 		}
+		this.views.clear();
+		this.proNoticesShown.clear();
+		this.pro = null;
 		resetPro();
 	}
 }

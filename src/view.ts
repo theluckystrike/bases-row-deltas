@@ -19,12 +19,16 @@ export function viewOptions(_config: BasesViewConfig): BasesAllOptions[] {
 }
 /** NumberValue has no public value field. Text that looks numeric stays invalid. */
 export function readNumber(value: Value | null): number | null {
-	return value instanceof NumberValue ? validNumber(Number(value.toString())) : null;
+	if (!(value instanceof NumberValue)) return null;
+	const raw = value.toString().replace(/^\uFEFF/, '').trim();
+	if (!raw) return null;
+	return validNumber(Number(raw));
 }
 /** Use an actual Bases date value. Text properties are not converted to dates. */
 export function readDate(value: Value | null): number | null {
 	if (!(value instanceof DateValue)) return null;
-	const text = value.toString();
+	const text = value.toString().replace(/^\uFEFF/, '').trim();
+	if (!text) return null;
 	return validNumber(Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(text) ? `${text}T00:00:00` : text));
 }
 export class RowDeltasView extends BasesView {
@@ -42,7 +46,9 @@ export class RowDeltasView extends BasesView {
 			if (!link || !this.containerEl.contains(link)) return;
 			event.preventDefault();
 			event.stopPropagation();
-			const file = this.app.vault.getFileByPath(link.dataset.brdPath ?? '');
+			const rawPath = (link.dataset.brdPath ?? '').trim();
+			if (!rawPath) return;
+			const file = this.app.vault.getFileByPath(rawPath) ?? (rawPath.includes('\\') ? this.app.vault.getFileByPath(rawPath.replace(/\\/g, '/')) : null);
 			if (file) void this.app.workspace.getLeaf(event.ctrlKey || event.metaKey).openFile(file).catch((error: unknown) => console.error('Bases Row Deltas could not open the note.', error));
 		});
 		plugin.views.add(this);
@@ -76,9 +82,9 @@ export class RowDeltasView extends BasesView {
 				proNotice(PRO_LEAD);
 			}
 		}
-		const groups = this.data.groupedData;
-		const rows = compareGroups(groups.map((g) => g.entries.map((entry) => ({
-			path: entry.file.path, name: entry.file.basename,
+		const groups = Array.isArray(this.data.groupedData) ? this.data.groupedData : [];
+		const rows = compareGroups(groups.map((g) => (Array.isArray(g?.entries) ? g.entries : []).map((entry) => ({
+			path: entry?.file?.path ?? '', name: entry?.file?.basename ?? '',
 			values: properties.map((property) => readNumber(entry.getValue(property))),
 			date: date ? readDate(entry.getValue(date)) : null,
 		}))), offset);
